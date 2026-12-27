@@ -1,0 +1,74 @@
+name: Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package Windows, Linux x64 and Linux arm64
+        shell: bash
+        run: |
+          mkdir -p releases
+
+          find artifacts -mindepth 1 -maxdepth 1 -type d | while read platform_path; do
+            platform=$(basename "$platform_path")
+            lower=$(echo "$platform" | tr '[:upper:]' '[:lower:]')
+            echo "Processing platform: $platform"
+
+            if [[ "$lower" == *"windows"* ]]; then
+              echo "Creating zip archive for $platform"
+
+              src="$platform_path"
+              if [ -d "$platform_path/NeoXtractor-IDXWPK" ]; then
+                src="$platform_path/NeoXtractor-IDXWPK"
+              fi
+
+              (
+                cd "$src"
+                zip -r "$GITHUB_WORKSPACE/releases/${platform}.zip" .
+              )
+
+            elif [[ "$lower" == *"linux"* && ( "$lower" == *"arm64"* || "$lower" == *"aarch64"* ) ]]; then
+              echo "Collecting Linux arm64 tar.gz for $platform"
+
+              if compgen -G "$platform_path/*.tar.gz" > /dev/null; then
+                mv "$platform_path"/*.tar.gz releases/
+              else
+                echo "Warning: no tar.gz found for $platform"
+              fi
+
+            elif [[ "$lower" == *"linux"* && ( "$lower" == *"x64"* || "$lower" == *"amd64"* || "$lower" == *"x86_64"* ) ]]; then
+              echo "Collecting Linux x64 tar.gz for $platform"
+
+              if compgen -G "$platform_path/*.tar.gz" > /dev/null; then
+                mv "$platform_path"/*.tar.gz releases/
+              else
+                echo "Warning: no tar.gz found for $platform"
+              fi
+
+            else
+              echo "Skipping unsupported platform: $platform"
+            fi
+          done
+
+          echo "Created packages:"
+          ls -la releases/
+
+      - name: Upload build packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-packages
+          path: releases/*
+          if-no-files-found: error
