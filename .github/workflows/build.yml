@@ -1,0 +1,91 @@
+name: Build Workflow
+
+on:
+  workflow_call:
+    inputs:
+      asset_suffix:
+        description: "Suffix to append to asset names"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+            asset_name: NeoXtractor-IDXWPK-windows-x64
+
+          - os: ubuntu-latest
+            arch: x64
+            asset_name: NeoXtractor-IDXWPK-linux-x64
+
+          # GitHub 公共仓库可用的 Linux ARM64 runner。
+          # 私有仓库或不可用时，改成 self-hosted ARM64 runner。
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            asset_name: NeoXtractor-IDXWPK-linux-arm64
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+          # 如果 setup-python 在 ARM runner 上识别异常，可取消下面注释：
+          # architecture: ${{ matrix.arch }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.7.4"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          export CIBUILDWHEEL=1
+          uv sync --locked
+          uv pip install pyinstaller
+
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          uv run pyinstaller main.spec
+
+      - name: Verify build output
+        shell: bash
+        run: |
+          ls -la dist
+          test -d "dist/NeoXtractor-IDXWPK"
+
+      - name: Create archive (Linux)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          cd dist/NeoXtractor-IDXWPK
+          tar -czf "../${{ matrix.asset_name }}${{ inputs.asset_suffix }}.tar.gz" .
+
+      - name: Upload artifact (Linux)
+        if: matrix.os != 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}${{ inputs.asset_suffix }}
+          path: dist/${{ matrix.asset_name }}${{ inputs.asset_suffix }}.tar.gz
+
+      # Windows 先上传目录，由后续 package job 统一打 zip。
+      # 这样可避免 Windows runner 上 zip 命令不可用的问题。
+      - name: Upload artifact (Windows directory)
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}${{ inputs.asset_suffix }}
+          path: dist/NeoXtractor-IDXWPK/
+          compression-level: 9
